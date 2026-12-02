@@ -22,6 +22,6 @@ public class EstimateOptions
     /// <summary>Предпазител срещу неволни разходи.</summary>
     public int MaxEstimatesPerDay { get; set; } = 30;
 
-    public string EopServiceUrl { get; set; } = "https://service.eop.bg/NX1Service.svc";
+    public string EopServiceUrl { get; set; } = "https://service.eop.bg/api/v1";
     public string EopAppUrl { get; set; } = "https://app.eop.bg";
 }
