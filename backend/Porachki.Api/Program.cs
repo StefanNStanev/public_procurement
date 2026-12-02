@@ -23,7 +23,9 @@ builder.Services.AddHttpClient<EopOcdsSource>(c => { c.Timeout = TimeSpan.FromMi
 builder.Services.AddHttpClient<TedSource>(c => { c.Timeout = TimeSpan.FromMinutes(2); c.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent); });
 
 // AI оценка на поръчки
-builder.Services.AddHttpClient<EopDocumentClient>(c => { c.Timeout = TimeSpan.FromMinutes(5); c.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent); });
+builder.Services.AddHttpClient<EopDocumentClient>(c => { c.Timeout = TimeSpan.FromMinutes(5); c.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent); })
+    // Сървърите на ЦАИС ЕОП затварят неактивни връзки бързо; не преизползваме стари връзки от пула.
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15) });
 builder.Services.AddHttpClient<ClaudeClient>(c => c.Timeout = TimeSpan.FromMinutes(15));
 builder.Services.AddSingleton<DocumentTextExtractor>();
 builder.Services.AddScoped<EstimateService>();

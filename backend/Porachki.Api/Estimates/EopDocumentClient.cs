@@ -55,6 +55,19 @@ public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> option
         var signed = Unwrap(doc.RootElement, "GetSignedUrlByDocumentId");
         var url = signed.Prop("Url").Str() ?? throw new InvalidOperationException("ЦАИС ЕОП не върна адрес за сваляне");
 
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await DownloadFromUrlAsync(url, maxBytes, ct); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException && attempt < 3 && !ct.IsCancellationRequested)
+            {
+                log.LogWarning("Сваляне на {Name}: {Error}, нов опит", document.Name, ex.InnerException?.Message ?? ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct);
+            }
+        }
+    }
+
+    private async Task<byte[]?> DownloadFromUrlAsync(string url, long maxBytes, CancellationToken ct)
+    {
         using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
         if (resp.Content.Headers.ContentLength is { } len && len > maxBytes) return null;
@@ -82,7 +95,16 @@ public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> option
             req.Headers.TryAddWithoutValidation("Referer", _opt.EopAppUrl + "/");
             req.Headers.TryAddWithoutValidation("Accept", "application/json");
 
-            using var resp = await http.SendAsync(req, ct);
+            HttpResponseMessage response;
+            try { response = await http.SendAsync(req, ct); }
+            catch (HttpRequestException ex) when (attempt < 3 && !ct.IsCancellationRequested)
+            {
+                // ЦАИС ЕОП понякога затваря връзката (connection reset) – нов опит с нова връзка.
+                log.LogWarning("ЦАИС ЕОП {Method}: {Error}, нов опит", method, ex.InnerException?.Message ?? ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct);
+                continue;
+            }
+            using var resp = response;
             var code = (int)resp.StatusCode;
             if (resp.IsSuccessStatusCode)
                 return await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
