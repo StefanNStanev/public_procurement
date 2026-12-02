@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Porachki.Api.Infrastructure;
@@ -6,9 +5,9 @@ using Porachki.Api.Infrastructure;
 namespace Porachki.Api.Estimates;
 
 /// <summary>
-/// Публичната JSON услуга, която използва сайтът app.eop.bg (NX1Service.svc).
-/// Не е официално документирано API – методите са взети от отворения код на ЦАИС ЕОП
-/// (github.com/governmentbg/CAIS-EOP, NX1/Services/INX1Service.cs).
+/// Публичното REST API, което използва сайтът app.eop.bg (https://service.eop.bg/api/v1).
+/// Не е официално документирано – адресите са взети от заявките на самия сайт.
+/// Старата WCF услуга NX1Service.svc вече връща HTTP 401 за всички методи.
 /// </summary>
 public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> options, ILogger<EopDocumentClient> log)
 {
@@ -20,7 +19,8 @@ public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> option
 
     public async Task<EopTender> GetTenderAsync(int tenderId, CancellationToken ct)
     {
-        using var doc = await CallAsync("GetPublishedTenderDetails", new { tenderId, ianaTimeZone = "Europe/Sofia" }, ct);
+        using var doc = await CallAsync("PublishedTenders", "GetPublishedTenderDetails",
+            new() { ["tenderId"] = tenderId.ToString(), ["ianaTimeZone"] = "Europe/Sofia" }, ct);
         var d = Unwrap(doc.RootElement, "GetPublishedTenderDetails");
 
         var documents = new List<EopDocument>();
@@ -50,7 +50,8 @@ public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> option
     /// <summary>Сваля документ чрез временен подписан адрес. Връща null, ако е по-голям от лимита.</summary>
     public async Task<byte[]?> DownloadAsync(EopDocument document, long maxBytes, CancellationToken ct)
     {
-        using var doc = await CallAsync("GetSignedUrlByDocumentId", new { documentId = document.Id }, ct);
+        using var doc = await CallAsync("DefaultDocument", "GetSignedUrlByDocumentId",
+            new() { ["documentId"] = document.Id.ToString() }, ct);
         var signed = Unwrap(doc.RootElement, "GetSignedUrlByDocumentId");
         var url = signed.Prop("Url").Str() ?? throw new InvalidOperationException("ЦАИС ЕОП не върна адрес за сваляне");
 
@@ -70,14 +71,13 @@ public class EopDocumentClient(HttpClient http, IOptions<EstimateOptions> option
         return ms.ToArray();
     }
 
-    private async Task<JsonDocument> CallAsync(string method, object body, CancellationToken ct)
+    private async Task<JsonDocument> CallAsync(string controller, string method, Dictionary<string, string> query, CancellationToken ct)
     {
+        var qs = string.Join("&", query.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
+        var url = $"{_opt.EopServiceUrl.TrimEnd('/')}/{controller}/{method}?{qs}";
         for (var attempt = 1; ; attempt++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{_opt.EopServiceUrl.TrimEnd('/')}/{method}")
-            {
-                Content = JsonContent.Create(body),
-            };
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("Origin", _opt.EopAppUrl);
             req.Headers.TryAddWithoutValidation("Referer", _opt.EopAppUrl + "/");
             req.Headers.TryAddWithoutValidation("Accept", "application/json");
